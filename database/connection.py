@@ -1,14 +1,20 @@
 import sqlite3
+import threading
 from contextlib import contextmanager
 from typing import Iterator
 import config
 
 try:
     import psycopg2
+    from psycopg2 import pool
     from psycopg2.extras import RealDictCursor
 except ImportError:
     psycopg2 = None
+    pool = None
     RealDictCursor = None
+
+_pg_pool = None
+_pg_pool_lock = threading.Lock()
 
 
 def is_postgres() -> bool:
@@ -22,6 +28,25 @@ def _normalize_pg_url(url: str) -> str:
     if url.startswith("postgres://"):
         return "postgresql://" + url[len("postgres://") :]
     return url
+
+
+def _get_pg_pool():
+    """Inicializa e reutiliza um pool de conexões thread-safe para o PostgreSQL."""
+    global _pg_pool
+    if _pg_pool is None:
+        with _pg_pool_lock:
+            if _pg_pool is None:
+                _pg_pool = pool.ThreadedConnectionPool(
+                    minconn=1,
+                    maxconn=10,
+                    dsn=_normalize_pg_url(config.DATABASE_URL),
+                    connect_timeout=10,
+                    keepalives=1,
+                    keepalives_idle=30,
+                    keepalives_interval=10,
+                    keepalives_count=5,
+                )
+    return _pg_pool
 
 
 def _translate_sql(sql: str) -> str:
@@ -111,25 +136,33 @@ def _configure_sqlite(conn: sqlite3.Connection) -> None:
 
 @contextmanager
 def get_connection() -> Iterator:
-    """Context manager unificado: PostgreSQL (nuvem) ou SQLite (local)."""
+    """Context manager unificado: PostgreSQL com pool (nuvem) ou SQLite (local)."""
     if is_postgres():
         if psycopg2 is None:
             raise RuntimeError(
                 "psycopg2-binary não instalado. Execute: pip install psycopg2-binary"
             )
-        raw_conn = psycopg2.connect(
-            _normalize_pg_url(config.DATABASE_URL),
-            connect_timeout=10,
-        )
+        pg_pool = _get_pg_pool()
+        raw_conn = pg_pool.getconn()
+        # Se o Neon derrubou a conexão por ociosidade, descarta e pega uma nova
+        if raw_conn.closed:
+            pg_pool.putconn(raw_conn, close=True)
+            raw_conn = pg_pool.getconn()
+
         conn = _PostgresConnWrapper(raw_conn)
+        discard = False
         try:
             yield conn
             conn.commit()
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+            discard = True
+            raise
         except Exception:
-            conn.rollback()
+            if not raw_conn.closed:
+                conn.rollback()
             raise
         finally:
-            conn.close()
+            pg_pool.putconn(raw_conn, close=discard or bool(raw_conn.closed))
     else:
         conn = sqlite3.connect(str(config.DB_PATH), timeout=10.0)
         try:
