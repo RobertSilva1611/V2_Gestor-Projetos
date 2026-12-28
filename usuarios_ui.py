@@ -1,7 +1,10 @@
 import hashlib
+import json
 import os
 import secrets
 import smtplib
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta
 from email.message import EmailMessage
 from nicegui import app, ui
@@ -44,22 +47,14 @@ def ensure_usuarios_schema() -> None:
 
 
 def _send_reset_email(to_email: str, nome: str, otp_code: str) -> tuple[bool, str]:
-    """Envia o código OTP com layout HTML compatível com Outlook e Gmail."""
-    host = os.getenv("SMTP_HOST", "").strip()
-    port = int(os.getenv("SMTP_PORT", "587"))
-    user = os.getenv("SMTP_USER", "").strip()
-    password = (os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS") or "").strip()
-    sender = os.getenv("SMTP_FROM", user).strip() or user
+    """Envia o código OTP via Brevo API (HTTPS 443) ou SMTP local."""
     enabled = os.getenv("EMAIL_ENABLED", "true").strip().lower() not in ("0", "false", "no")
+    if not enabled:
+        print("[EMAIL-OTP] Envio desativado (EMAIL_ENABLED=false).", flush=True)
+        return False, "Envio de e-mail desativado no servidor."
 
-    if not enabled or not host or not user or not password:
-        return False, "SMTP não configurado no .env (verifique SMTP_HOST, SMTP_USER e SMTP_PASSWORD)."
-
-    msg = EmailMessage()
-    msg["Subject"] = "Gestão Projetos — Código de Acesso Temporário (OTP)"
-    msg["From"] = sender
-    msg["To"] = to_email
-    msg.set_content(
+    assunto = "Gestão Projetos — Código de Acesso Temporário (OTP)"
+    texto_simples = (
         f"Olá, {nome}.\n\n"
         f"Use o código temporário abaixo no campo Senha da tela de login do Gestão Projetos:\n\n"
         f"CÓDIGO: {otp_code}\n\n"
@@ -67,8 +62,7 @@ def _send_reset_email(to_email: str, nome: str, otp_code: str) -> tuple[bool, st
         f"Ao entrar com ele, o sistema pedirá para cadastrar uma nova senha.\n\n"
         f"Se você não solicitou isso, ignore este e-mail."
     )
-    msg.add_alternative(
-        f"""
+    html_body = f"""
         <!DOCTYPE html>
         <html lang="pt-BR">
         <body style="margin:0; padding:0; background-color:#f1f5f9; font-family: Arial, Helvetica, sans-serif;">
@@ -134,9 +128,65 @@ def _send_reset_email(to_email: str, nome: str, otp_code: str) -> tuple[bool, st
             </table>
         </body>
         </html>
-        """,
-        subtype="html",
+        """
+
+    brevo_api_key = os.getenv("BREVO_API_KEY", "").strip()
+    user = os.getenv("SMTP_USER", "").strip()
+    sender = (
+        os.getenv("SMTP_FROM", "").strip()
+        or user
+        or "fluxobi.notificacao@gmail.com"
     )
+    sender_name = os.getenv("APP_NAME", "Gestão Projetos").strip() or "Gestão Projetos"
+
+    # Prioriza Brevo via HTTPS (porta 443) para funcionar no Render Free
+    if brevo_api_key:
+        payload = {
+            "sender": {"name": sender_name, "email": sender},
+            "to": [{"email": to_email, "name": nome}],
+            "subject": assunto,
+            "htmlContent": html_body,
+            "textContent": texto_simples,
+        }
+        req = urllib.request.Request(
+            url="https://api.brevo.com/v3/smtp/email",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "accept": "application/json",
+                "api-key": brevo_api_key,
+                "content-type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                print(
+                    f"[EMAIL-OTP] Brevo ({resp.status}) enviado para: {to_email}",
+                    flush=True,
+                )
+            return True, "Código OTP enviado com sucesso."
+        except urllib.error.HTTPError as exc:
+            detalhe = exc.read().decode("utf-8", errors="replace")
+            print(f"[EMAIL-OTP] Erro HTTP Brevo ({exc.code}): {detalhe}", flush=True)
+            return False, f"Falha ao enviar e-mail via Brevo ({exc.code})."
+        except Exception as exc:
+            print(f"[EMAIL-OTP] Falha ao enviar via Brevo: {exc}", flush=True)
+            return False, f"Falha ao enviar e-mail: {exc}"
+
+    # Fallback SMTP (uso local)
+    host = os.getenv("SMTP_HOST", "").strip()
+    port = int(os.getenv("SMTP_PORT", "587"))
+    password = (os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS") or "").strip()
+
+    if not host or not user or not password:
+        return False, "NEM BREVO_API_KEY nem SMTP configurados (verifique as variáveis de ambiente)."
+
+    msg = EmailMessage()
+    msg["Subject"] = assunto
+    msg["From"] = sender
+    msg["To"] = to_email
+    msg.set_content(texto_simples)
+    msg.add_alternative(html_body, subtype="html")
 
     try:
         if port == 465:
@@ -148,8 +198,10 @@ def _send_reset_email(to_email: str, nome: str, otp_code: str) -> tuple[bool, st
                 server.starttls()
                 server.login(user, password)
                 server.send_message(msg)
+        print(f"[EMAIL-OTP] SMTP enviado para: {to_email}", flush=True)
         return True, "Código OTP enviado com sucesso."
     except Exception as exc:
+        print(f"[EMAIL-OTP] Falha ao enviar via SMTP: {exc}", flush=True)
         return False, f"Falha ao enviar e-mail: {exc}"
 
 
@@ -175,22 +227,13 @@ def _create_user_db(nome: str, email: str, funcao: str, senha: str) -> None:
         ).fetchone()
         if existe:
             raise ValueError("Já existe um usuário cadastrado com este e-mail.")
-        try:
-            conn.execute(
-                """
-                INSERT INTO usuarios (nome_completo, email, senha_hash, perfil, ativo, criado_em)
-                VALUES (?, ?, ?, ?, 1, ?)
-                """,
-                (nome.strip(), email.strip().lower(), pwd_hash, funcao, ts),
-            )
-        except Exception:
-            conn.execute(
-                """
-                INSERT INTO usuarios (nome_completo, email, senha_hash, perfil, ativo)
-                VALUES (?, ?, ?, ?, 1)
-                """,
-                (nome.strip(), email.strip().lower(), pwd_hash, funcao),
-            )
+        conn.execute(
+            """
+            INSERT INTO usuarios (nome_completo, email, senha_hash, perfil, ativo, criado_em)
+            VALUES (?, ?, ?, ?, 1, ?)
+            """,
+            (nome.strip(), email.strip().lower(), pwd_hash, funcao, ts),
+        )
 
 
 def _toggle_user_active_db(user_id: int, novo_status: int) -> None:
