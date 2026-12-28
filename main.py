@@ -38,6 +38,8 @@ PREFIXOS_PUBLICOS = (
     "/fonts",
 )
 
+app.add_static_files("/static", "static")
+
 
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
@@ -604,27 +606,45 @@ def build_header(user: dict) -> None:
             }
         </script>
     """)
+
+    def logout():
+        app.storage.user.clear()
+        ui.navigate.to("/login")
+
     with ui.header().classes("bg-slate-900 text-white items-center justify-between px-6 h-14 shadow-md"):
-        with ui.row().classes("items-center gap-3 cursor-pointer").on("click", lambda: ui.navigate.to("/kanban")):
-            ui.icon("view_kanban", size="sm").classes("text-cyan-400")
-            ui.label("Gestão Projetos").classes("text-lg font-bold tracking-tight")
+        with ui.row().classes("items-center gap-3 no-wrap cursor-pointer").on(
+            "click", lambda: ui.navigate.to("/")
+        ):
+            ui.image("/static/sakamoto_logo.png").classes(
+                "h-8 w-auto object-contain mix-blend-screen"
+            )
+            ui.element("div").classes("h-5 w-px bg-slate-600 hidden sm:block")
+            ui.label("Gestão de Projetos - Sakamoto").classes(
+                "text-sm md:text-base font-bold text-white whitespace-nowrap"
+            )
 
-        with ui.row().classes("items-center gap-2"):
-            ui.button("Dashboard", on_click=lambda: ui.navigate.to("/")).props("flat color=white")
-            ui.button("Kanban de Projetos", on_click=lambda: ui.navigate.to("/kanban")).props("flat color=white")
-            ui.button("Lista de Projetos", on_click=lambda: ui.navigate.to("/projetos")).props("flat color=white")
-            ui.button("Usuários", on_click=lambda: ui.navigate.to("/usuarios")).props("flat color=white")
-            ui.button("+ Novo Projeto", on_click=lambda: ui.navigate.to("/projetos/novo")).props(
-                "unelevated color=teal-6 size=sm"
-            ).classes("ml-2")
-            ui.separator().props("vertical color=grey-7").classes("mx-2")
-            ui.label(user.get("nome_completo", "")).classes("text-sm text-slate-300")
+        with ui.row().classes("items-center gap-3 no-wrap"):
+            ui.button("DASHBOARD", on_click=lambda: ui.navigate.to("/")).props(
+                "flat dense color=white"
+            ).classes("text-xs font-bold")
+            ui.button("KANBAN DE PROJETOS", on_click=lambda: ui.navigate.to("/kanban")).props(
+                "flat dense color=white"
+            ).classes("text-xs font-bold")
+            ui.button("LISTA DE PROJETOS", on_click=lambda: ui.navigate.to("/projetos")).props(
+                "flat dense color=white"
+            ).classes("text-xs font-bold")
+            ui.button("USUÁRIOS", on_click=lambda: ui.navigate.to("/usuarios")).props(
+                "flat dense color=white"
+            ).classes("text-xs font-bold")
+            ui.button("+ NOVO PROJETO", on_click=lambda: ui.navigate.to("/projetos/novo")).props(
+                "unelevated dense"
+            ).classes("bg-[#0d9488] text-white text-xs font-bold px-3 rounded")
 
-            def logout():
-                app.storage.user.clear()
-                ui.navigate.to("/login")
-
-            ui.button("Sair", icon="logout", on_click=logout).props("flat color=red-3")
+            ui.separator().props("vertical color=grey-7").classes("mx-1 h-5")
+            ui.label(user.get("nome_completo", "")).classes("text-sm text-slate-300 whitespace-nowrap")
+            ui.button("SAIR", icon="logout", on_click=logout).props("flat dense color=red-3").classes(
+                "text-xs font-bold"
+            )
 
 
 def open_delete_project_dialog(projeto_id: int, codigo: str, nome: str, on_deleted_cb) -> None:
@@ -1199,12 +1219,14 @@ def login_page() -> None:
         with ui.element("div").classes("login-card"):
             # === PAINEL ESQUERDO ===
             with ui.element("div").classes("login-hero-panel"):
-                with ui.column().classes("items-center gap-3"):
-                    with ui.element("div").classes(
-                        "w-14 h-14 rounded-2xl flex items-center justify-center shadow-lg"
-                    ).style("background: linear-gradient(135deg, #00B8B8, #7C3AED);"):
-                        ui.icon("view_kanban", size="md").classes("text-white")
-                    ui.label("Gestão Projetos").classes("text-2xl font-bold tracking-tight text-center")
+                with ui.column().classes("items-center gap-3 w-full"):
+                    ui.image("/static/sakamoto_logo.png").classes(
+                        "w-52 max-w-full h-auto object-contain mix-blend-screen"
+                    )
+                    ui.element("div").classes("w-16 h-px bg-white/20 my-1")
+                    ui.label("Gestão de Projetos - Sakamoto").classes(
+                        "text-lg font-bold tracking-tight text-center text-white"
+                    )
 
                 with ui.row().classes("gap-2 flex-wrap justify-center"):
                     for texto, cor in [
@@ -1287,6 +1309,7 @@ def login_page() -> None:
 
 
 register_dashboard_routes(build_header)
+
 
 @ui.page("/kanban")
 def kanban_projetos_page() -> None:
@@ -1563,9 +1586,10 @@ register_usuarios_routes(build_header)
 
 if __name__ in {"__main__", "__mp_main__"}:
     ui.run(
-        title="Gestão Projetos",
+        title="Gestão de Projetos - Sakamoto",
         host="0.0.0.0",
         port=int(os.getenv("PORT", "8080")),
         storage_secret=os.getenv("STORAGE_SECRET", config.DATA_ENCRYPTION_KEY or "troque-esta-chave-em-producao"),
+        reconnect_timeout=30.0,
         reload=False,
     )
