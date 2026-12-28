@@ -143,10 +143,23 @@ def get_connection() -> Iterator:
                 "psycopg2-binary não instalado. Execute: pip install psycopg2-binary"
             )
         pg_pool = _get_pg_pool()
-        raw_conn = pg_pool.getconn()
-        # Se o Neon derrubou a conexão por ociosidade, descarta e pega uma nova
-        if raw_conn.closed:
-            pg_pool.putconn(raw_conn, close=True)
+        raw_conn = None
+
+        # Tenta obter uma conexão viva (até 2 tentativas caso o Neon tenha derrubado a ociosa)
+        for _ in range(2):
+            candidate = pg_pool.getconn()
+            if candidate.closed:
+                pg_pool.putconn(candidate, close=True)
+                continue
+            try:
+                with candidate.cursor() as cur:
+                    cur.execute("SELECT 1")
+                raw_conn = candidate
+                break
+            except (psycopg2.OperationalError, psycopg2.InterfaceError):
+                pg_pool.putconn(candidate, close=True)
+
+        if raw_conn is None:
             raw_conn = pg_pool.getconn()
 
         conn = _PostgresConnWrapper(raw_conn)
