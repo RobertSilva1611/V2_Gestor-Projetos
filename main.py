@@ -1587,6 +1587,7 @@ register_usuarios_routes(build_header)
 if __name__ in {"__main__", "__mp_main__"}:
     ui.run(
         title="Gestão de Projetos - Sakamoto",
+        favicon="static/favicon.png",
         host="0.0.0.0",
         port=int(os.getenv("PORT", "8080")),
         storage_secret=os.getenv("STORAGE_SECRET", config.DATA_ENCRYPTION_KEY or "troque-esta-chave-em-producao"),
