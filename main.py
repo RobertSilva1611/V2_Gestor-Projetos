@@ -3,6 +3,7 @@ from datetime import datetime
 from pathlib import Path
 from nicegui import app, events, ui
 import config
+from dashboard_ui import register_dashboard_routes
 from fastapi import Request
 from fastapi.responses import RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -1285,24 +1286,7 @@ def login_page() -> None:
                 )
 
 
-@ui.page("/")
-def home_page() -> None:
-    user = app.storage.user.get("user")
-    if not user:
-        ui.navigate.to("/login")
-        return
-    build_header(user)
-    projetos = load_projects_with_stats()
-    with ui.column().classes("p-6 w-full max-w-7xl mx-auto gap-6"):
-        ui.label("Dashboard").classes("text-2xl font-bold text-slate-800")
-        with ui.element("div").classes("w-full grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"):
-            for etapa in ETAPAS:
-                cor = ETAPA_COLORS[etapa]
-                qtd = sum(1 for p in projetos if p["etapa_projeto"] == etapa)
-                with ui.card().classes("p-5 rounded-xl shadow-sm bg-white").style(f"border-top: 4px solid {cor};"):
-                    ui.label(f"Projetos — {ETAPA_LABELS[etapa]}").classes("text-xs font-bold uppercase text-slate-500")
-                    ui.label(str(qtd)).classes("text-3xl font-bold text-slate-800 mt-1")
-
+register_dashboard_routes(build_header)
 
 @ui.page("/kanban")
 def kanban_projetos_page() -> None:
