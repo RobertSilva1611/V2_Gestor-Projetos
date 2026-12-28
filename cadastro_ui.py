@@ -101,10 +101,15 @@ def send_notification_email_async(
     sender = os.getenv("SMTP_FROM", user).strip() or user
 
     if not enabled or not host or not user or not password:
+        print(
+            f"[EMAIL] Envio desativado ou SMTP incompleto (enabled={enabled}, host={bool(host)}, user={bool(user)}, pass={bool(password)}).",
+            flush=True,
+        )
         return
 
     destinatarios = _get_recipient_emails(envolvidos_nomes)
     if not destinatarios:
+        print(f"[EMAIL] Nenhum destinatário encontrado para: {envolvidos_nomes}", flush=True)
         return
 
     texto_simples = f"{titulo_html}\n\n" + "\n".join(corpo_linhas)
@@ -141,8 +146,9 @@ def send_notification_email_async(
                     server.starttls()
                     server.login(user, password)
                     server.send_message(msg)
+            print(f"[EMAIL] Notificação enviada para: {destinatarios}", flush=True)
         except Exception as exc:
-            print(f"[EMAIL] Falha ao enviar notificação: {exc}")
+            print(f"[EMAIL] Falha ao enviar notificação: {exc}", flush=True)
 
     threading.Thread(target=_worker, daemon=True).start()
 
@@ -392,6 +398,7 @@ def _insert_project_with_details(
                     teste_resp.strip(), ts, descricao.strip(), categoria, prazo_previsto or None,
                 ),
             )
+
     return projeto_id
 
 
