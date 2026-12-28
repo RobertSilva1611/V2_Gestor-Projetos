@@ -1130,7 +1130,7 @@ def render_project_info_tab(projeto_id: int, user: dict, on_save_cb=None) -> Non
 @ui.page("/login")
 def login_page() -> None:
     if app.storage.user.get("user"):
-        ui.navigate.to("/kanban")
+        ui.navigate.to("/")  # antes era "/kanban"
         return
 
     ui.add_head_html("""
@@ -1276,7 +1276,7 @@ def login_page() -> None:
                         user_dict["forcar_troca_senha"] = False
                         app.storage.user["user"] = user_dict
                         ui.notify(f"Bem-vindo, {user_dict['nome_completo']}!", type="positive", position="top")
-                        ui.navigate.to("/kanban")
+                        ui.navigate.to("/")
                         return
 
                     # 2. Login com código OTP enviado por e-mail
