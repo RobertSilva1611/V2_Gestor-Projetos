@@ -1,6 +1,9 @@
+import json
 import os
 import smtplib
 import threading
+import urllib.error
+import urllib.request
 from datetime import datetime
 from email.message import EmailMessage
 from pathlib import Path
@@ -86,31 +89,71 @@ def _get_recipient_emails(extra_names: list[str] | None = None) -> list[str]:
     return sorted(emails)
 
 
+def _send_email_via_brevo(
+    api_key: str,
+    sender_email: str,
+    destinatarios: list[str],
+    assunto: str,
+    html: str,
+    texto_simples: str,
+    sender_name: str = "Gestão Projetos",
+) -> None:
+    """Envia e-mail via API REST do Brevo (HTTPS porta 443)."""
+    payload = {
+        "sender": {"name": sender_name, "email": sender_email},
+        "to": [{"email": email} for email in destinatarios],
+        "subject": assunto,
+        "htmlContent": html,
+        "textContent": texto_simples,
+    }
+    req = urllib.request.Request(
+        url="https://api.brevo.com/v3/smtp/email",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "accept": "application/json",
+            "api-key": api_key,
+            "content-type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            print(
+                f"[EMAIL] Brevo ({resp.status}) enviado para: {destinatarios}",
+                flush=True,
+            )
+    except urllib.error.HTTPError as exc:
+        detalhe = exc.read().decode("utf-8", errors="replace")
+        print(f"[EMAIL] Erro HTTP Brevo ({exc.code}): {detalhe}", flush=True)
+    except Exception as exc:
+        print(f"[EMAIL] Falha ao enviar via Brevo: {exc}", flush=True)
+
+
 def send_notification_email_async(
     assunto: str,
     titulo_html: str,
     corpo_linhas: list[str],
     envolvidos_nomes: list[str] | None = None,
 ) -> None:
-    """Envia e-mail em thread separada para não travar a interface NiceGUI."""
+    """Envia e-mail em thread separada (Brevo HTTPS no Render ou SMTP local)."""
     enabled = os.getenv("EMAIL_ENABLED", "true").strip().lower() not in ("0", "false", "no")
-    host = os.getenv("SMTP_HOST", "").strip()
-    port = int(os.getenv("SMTP_PORT", "587"))
-    user = os.getenv("SMTP_USER", "").strip()
-    password = (os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS") or "").strip()
-    sender = os.getenv("SMTP_FROM", user).strip() or user
-
-    if not enabled or not host or not user or not password:
-        print(
-            f"[EMAIL] Envio desativado ou SMTP incompleto (enabled={enabled}, host={bool(host)}, user={bool(user)}, pass={bool(password)}).",
-            flush=True,
-        )
+    if not enabled:
+        print("[EMAIL] Envio desativado (EMAIL_ENABLED=false).", flush=True)
         return
 
     destinatarios = _get_recipient_emails(envolvidos_nomes)
     if not destinatarios:
         print(f"[EMAIL] Nenhum destinatário encontrado para: {envolvidos_nomes}", flush=True)
         return
+
+    brevo_api_key = os.getenv("BREVO_API_KEY", "").strip()
+    user = os.getenv("SMTP_USER", "").strip()
+    sender = (
+        os.getenv("SMTP_FROM", "").strip()
+        or user
+        or "fluxobi.notificacao@gmail.com"
+    )
+    sender_name = os.getenv("APP_NAME", "Gestão Projetos").strip() or "Gestão Projetos"
 
     texto_simples = f"{titulo_html}\n\n" + "\n".join(corpo_linhas)
     itens_html = "".join(f"<li style='margin: 6px 0;'>{linha}</li>" for linha in corpo_linhas)
@@ -130,6 +173,30 @@ def send_notification_email_async(
     """
 
     def _worker():
+        # Prioriza Brevo via HTTPS (porta 443) para funcionar no Render Free
+        if brevo_api_key:
+            _send_email_via_brevo(
+                api_key=brevo_api_key,
+                sender_email=sender,
+                destinatarios=destinatarios,
+                assunto=assunto,
+                html=html,
+                texto_simples=texto_simples,
+                sender_name=sender_name,
+            )
+            return
+
+        # Fallback SMTP (uso local)
+        host = os.getenv("SMTP_HOST", "").strip()
+        port = int(os.getenv("SMTP_PORT", "587"))
+        password = (os.getenv("SMTP_PASSWORD") or os.getenv("SMTP_PASS") or "").strip()
+        if not host or not user or not password:
+            print(
+                "[EMAIL] NEM BREVO_API_KEY nem SMTP completos configurados.",
+                flush=True,
+            )
+            return
+
         msg = EmailMessage()
         msg["Subject"] = assunto
         msg["From"] = sender
@@ -146,9 +213,9 @@ def send_notification_email_async(
                     server.starttls()
                     server.login(user, password)
                     server.send_message(msg)
-            print(f"[EMAIL] Notificação enviada para: {destinatarios}", flush=True)
+            print(f"[EMAIL] SMTP enviado para: {destinatarios}", flush=True)
         except Exception as exc:
-            print(f"[EMAIL] Falha ao enviar notificação: {exc}", flush=True)
+            print(f"[EMAIL] Falha ao enviar notificação SMTP: {exc}", flush=True)
 
     threading.Thread(target=_worker, daemon=True).start()
 
