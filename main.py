@@ -30,7 +30,7 @@ ROTAS_PUBLICAS = {
     "/login",
     "/redefinir-senha",
     "/favicon.ico",
-    "/api/cron/resumo-diario,"
+    "/api/cron/resumo-diario",
 }
 
 PREFIXOS_PUBLICOS = (
