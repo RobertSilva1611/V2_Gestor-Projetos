@@ -30,6 +30,7 @@ ROTAS_PUBLICAS = {
     "/login",
     "/redefinir-senha",
     "/favicon.ico",
+    "/api/cron/resumo-diario,"
 }
 
 PREFIXOS_PUBLICOS = (
@@ -40,6 +41,17 @@ PREFIXOS_PUBLICOS = (
 
 app.add_static_files("/static", "static")
 
+
+from relatorio_diario import enviar_resumo_diario_desenvolvedores
+
+@app.post("/api/cron/resumo-diario")
+async def cron_resumo_diario(request: Request):
+    token_esperado = os.getenv("CRON_SECRET", "").strip()
+    token_recebido = request.headers.get("X-Cron-Token", "").strip()
+    if not token_esperado or token_recebido != token_esperado:
+        return {"ok": False, "erro": "Não autorizado"}, 401
+    resultado = enviar_resumo_diario_desenvolvedores()
+    return {"ok": True, **resultado}
 
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):

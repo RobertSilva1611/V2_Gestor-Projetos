@@ -204,6 +204,7 @@ def _carregar_dados_dashboard() -> dict:
             item = {
                 "projeto_id": int(t["projeto_id"]),
                 "projeto_codigo": proj.get("codigo", f"#{t['projeto_id']}"),
+                "projeto_nome": proj.get("nome", "Sem nome"),
                 "codigo": t.get("codigo", ""),
                 "titulo": t.get("titulo", ""),
                 "prazo": prazo.strftime("%d/%m/%Y"),
@@ -577,37 +578,86 @@ def register_dashboard_routes(build_header_fn) -> None:
                         }
                     ).classes("w-full h-64")
 
-            # Linha 7 — Atenção aos Prazos (Atrasadas e próximos 7 dias)
+            # Linha 7 — Atenção aos Prazos (Agrupado por Projeto)
             with _chart_card(
                 "Atenção aos Prazos",
-                "Tarefas atrasadas ou vencendo nos próximos 7 dias (clique para abrir o projeto)",
+                "Tarefas atrasadas ou vencendo nos próximos 7 dias (clique no projeto para abrir)",
             ):
                 if not dados["atencao_prazos"]:
                     ui.label("Tudo em dia! Nenhuma tarefa atrasada ou vencendo nos próximos 7 dias.").classes(
                         "text-sm text-emerald-700 font-medium py-2"
                     )
                 else:
-                    with ui.column().classes("w-full divide-y divide-slate-100"):
-                        for item in dados["atencao_prazos"]:
-                            atrasada = item["dias"] < 0
-                            badge_txt = (
-                                f"{abs(item['dias'])} dia(s) atrasada"
-                                if atrasada
-                                else ("Vence hoje" if item["dias"] == 0 else f"Em {item['dias']} dia(s)")
-                            )
-                            badge_cls = "bg-red-50 text-red-700" if atrasada else "bg-amber-50 text-amber-700"
-                            with ui.row().classes(
-                                "w-full items-center justify-between py-2.5 px-2 hover:bg-slate-50 rounded cursor-pointer gap-2 flex-wrap"
-                            ).on("click", lambda pid=item["projeto_id"]: ui.navigate.to(f"/projeto/{pid}")):
-                                with ui.row().classes("items-center gap-2"):
-                                    ui.label(item["projeto_codigo"]).classes(
-                                        "text-[11px] font-mono font-bold text-cyan-700 bg-cyan-50 px-2 py-0.5 rounded"
+                    # Agrupa por projeto mantendo ordem crescente de prazo
+                    por_projeto: dict[int, dict] = {}
+                    for item in sorted(dados["atencao_prazos"], key=lambda x: x["dias"]):
+                        pid = item["projeto_id"]
+                        if pid not in por_projeto:
+                            por_projeto[pid] = {
+                                "projeto_id": pid,
+                                "projeto_codigo": item["projeto_codigo"],
+                                "projeto_nome": item.get("projeto_nome", ""),
+                                "tarefas": [],
+                            }
+                        por_projeto[pid]["tarefas"].append(item)
+
+                    with ui.column().classes("w-full gap-4"):
+                        for grupo in por_projeto.values():
+                            with ui.column().classes(
+                                "w-full rounded-xl border border-slate-200 overflow-hidden gap-0"
+                            ):
+                                # Cabeçalho do Projeto
+                                with ui.row().classes(
+                                    "w-full items-center justify-between px-3 py-2 bg-slate-50 "
+                                    "cursor-pointer hover:bg-slate-100 border-b border-slate-200"
+                                ).on(
+                                    "click",
+                                    lambda pid=grupo["projeto_id"]: ui.navigate.to(f"/projeto/{pid}"),
+                                ):
+                                    with ui.row().classes("items-center gap-2"):
+                                        ui.label(grupo["projeto_codigo"]).classes(
+                                            "text-[11px] font-mono font-bold text-cyan-800 "
+                                            "bg-cyan-100 px-2 py-0.5 rounded"
+                                        )
+                                        ui.label(f"Projeto: {grupo['projeto_nome']}").classes(
+                                            "text-sm font-bold text-slate-800"
+                                        )
+                                    ui.label(f"{len(grupo['tarefas'])} tarefa(s)").classes(
+                                        "text-[11px] text-slate-500 font-medium"
                                     )
-                                    ui.label(f"{item['codigo']} — {item['titulo']}").classes(
-                                        "text-sm text-slate-800 font-medium"
-                                    )
-                                with ui.row().classes("items-center gap-2"):
-                                    ui.label(f"Prazo: {item['prazo']}").classes("text-xs text-slate-500")
-                                    ui.label(badge_txt).classes(
-                                        f"text-[11px] font-bold px-2.5 py-0.5 rounded-full {badge_cls}"
-                                    )
+
+                                # Tarefas embaixo com traço até o prazo
+                                with ui.column().classes("w-full divide-y divide-slate-100 bg-white"):
+                                    for item in grupo["tarefas"]:
+                                        atrasada = item["dias"] < 0
+                                        badge_txt = (
+                                            f"{abs(item['dias'])} dia(s) atrasada"
+                                            if atrasada
+                                            else ("Vence hoje" if item["dias"] == 0 else f"Em {item['dias']} dia(s)")
+                                        )
+                                        badge_cls = (
+                                            "bg-red-50 text-red-700"
+                                            if atrasada
+                                            else "bg-amber-50 text-amber-700"
+                                        )
+                                        with ui.row().classes(
+                                            "w-full items-center gap-2 py-2 px-4 hover:bg-slate-50 "
+                                            "cursor-pointer flex-wrap md:flex-nowrap"
+                                        ).on(
+                                            "click",
+                                            lambda pid=grupo["projeto_id"]: ui.navigate.to(f"/projeto/{pid}"),
+                                        ):
+                                            ui.label(f"{item['codigo']} — {item['titulo']}").classes(
+                                                "text-xs md:text-sm text-slate-700 font-medium shrink-0"
+                                            )
+                                            # Linha tracejada conectora
+                                            ui.element("div").classes(
+                                                "hidden md:block flex-1 border-b border-dotted border-slate-300 mx-2"
+                                            )
+                                            with ui.row().classes("items-center gap-2 shrink-0 ml-auto"):
+                                                ui.label(f"Prazo: {item['prazo']}").classes(
+                                                    "text-xs text-slate-500 font-mono"
+                                                )
+                                                ui.label(badge_txt).classes(
+                                                    f"text-[11px] font-bold px-2.5 py-0.5 rounded-full {badge_cls}"
+                                                )
